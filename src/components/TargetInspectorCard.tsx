@@ -58,6 +58,7 @@ export function TargetInspectorCard({
   const [analyzing, setAnalyzing] = useState(false);
   const [recording, setRecording] = useState(false);
   const [voiceStage, setVoiceStage] = useState<string | null>(null);
+  const [typedCommand, setTypedCommand] = useState("");
   const [transcript, setTranscript] = useState<string | null>(null);
   const [analysis, setAnalysis] = useState<AnalysisResult | null>(null);
   const [onChainTrust, setOnChainTrust] = useState<TrustEntryData | null>(null);
@@ -76,7 +77,18 @@ export function TargetInspectorCard({
     }
   }
 
+  function selectTarget(wallet: string, url: string) {
+    setAnalysis(null);
+    setOnChainTrust(null);
+    setError(null);
+    onAnalysisComplete(null);
+    onTargetChange(wallet, url);
+  }
+
   function buildVerdictSpeech(result: AnalysisResult): string {
+    if (result.grade === "Unknown" || result.gradeNumeric === 0) {
+      return `Warning. Target wallet has no on-chain history and is graded Unknown. PolicyVault will block this transfer.`;
+    }
     if (result.gradeNumeric >= 4) {
       return `Verified Trust Grade ${result.grade} with score ${result.score} out of 100. Safe for policy execution.`;
     }
@@ -88,6 +100,9 @@ export function TargetInspectorCard({
     if (!walletAddr || !url) return;
     setAnalyzing(true);
     setError(null);
+    setAnalysis(null);
+    setOnChainTrust(null);
+    onAnalysisComplete(null);
     setVoiceStage("Inspecting target & attesting grade...");
     try {
       const res = await fetch("/api/analyze-target", {
@@ -104,19 +119,88 @@ export function TargetInspectorCard({
       }
       setAnalysis(data);
       onAnalysisComplete(data);
+      try {
+        localStorage.setItem("solvox_last_analysis", JSON.stringify(data));
+      } catch {
+        // Ignore storage errors
+      }
       await refreshOnChainTrust(walletAddr.trim());
 
       setVoiceStage("Speaking verdict...");
       await speakText(buildVerdictSpeech(data));
 
       if (shouldAutoExecute) {
-        setVoiceStage("Triggering PolicyVault execution...");
+        setVoiceStage("Triggering PolicyVault approval...");
         onRequestExecute?.();
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Network error");
     } finally {
       setAnalyzing(false);
+      setVoiceStage(null);
+    }
+  }
+
+  async function processIntentResponse(data: {
+    transcript?: string;
+    parsedIntent?: {
+      action?: string;
+      amountSol?: number;
+      demoTarget?: "A" | "B" | "C";
+      targetAddress?: string;
+      projectUrl?: string;
+    };
+  }) {
+    if (data.transcript) setTranscript(data.transcript);
+    const intent = data.parsedIntent || {};
+    if (intent.amountSol) {
+      onAmountDetected?.(String(intent.amountSol));
+    }
+
+    let nextWallet = targetWallet;
+    let nextUrl = projectUrl;
+    if (intent.demoTarget) {
+      const idx = intent.demoTarget === "A" ? 0 : intent.demoTarget === "B" ? 1 : 2;
+      nextWallet = DEMO_TARGETS[idx].wallet;
+      nextUrl = DEMO_TARGETS[idx].url;
+    }
+    if (intent.targetAddress) nextWallet = intent.targetAddress;
+    if (intent.projectUrl) nextUrl = intent.projectUrl;
+
+    if (nextWallet !== targetWallet || nextUrl !== projectUrl) {
+      selectTarget(nextWallet, nextUrl);
+    }
+
+    if (nextWallet && nextUrl) {
+      await runAnalysis(nextWallet, nextUrl, intent.action === "send");
+    } else {
+      setVoiceStage(null);
+      void speakText("Select or paste a target wallet and website URL, then I will inspect and attest it.");
+    }
+  }
+
+  async function handleTypedCommand(e: React.FormEvent) {
+    e.preventDefault();
+    const text = typedCommand.trim();
+    if (!text) return;
+    setError(null);
+    setVoiceStage("Parsing command...");
+    try {
+      const res = await fetch("/api/voice/transcribe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || "Command parsing failed.");
+        setVoiceStage(null);
+        return;
+      }
+      setTypedCommand("");
+      await processIntentResponse(data);
+    } catch {
+      setError("Command endpoint unreachable.");
       setVoiceStage(null);
     }
   }
@@ -150,33 +234,7 @@ export function TargetInspectorCard({
             setVoiceStage(null);
             return;
           }
-          if (data.transcript) setTranscript(data.transcript);
-
-          const intent = data.parsedIntent || {};
-          if (intent.amountSol) {
-            onAmountDetected?.(String(intent.amountSol));
-          }
-
-          let nextWallet = targetWallet;
-          let nextUrl = projectUrl;
-          if (intent.demoTarget) {
-            const idx = intent.demoTarget === "A" ? 0 : intent.demoTarget === "B" ? 1 : 2;
-            nextWallet = DEMO_TARGETS[idx].wallet;
-            nextUrl = DEMO_TARGETS[idx].url;
-          }
-          if (intent.targetAddress) nextWallet = intent.targetAddress;
-          if (intent.projectUrl) nextUrl = intent.projectUrl;
-
-          if (nextWallet !== targetWallet || nextUrl !== projectUrl) {
-            onTargetChange(nextWallet, nextUrl);
-          }
-
-          if (nextWallet && nextUrl) {
-            await runAnalysis(nextWallet, nextUrl, intent.action === "send");
-          } else {
-            setVoiceStage(null);
-            void speakText("Select or paste a target wallet and website URL, then I will inspect and attest it.");
-          }
+          await processIntentResponse(data);
         } catch {
           setError("Voice endpoint unreachable.");
           setVoiceStage(null);
@@ -238,6 +296,23 @@ export function TargetInspectorCard({
         </div>
       )}
 
+      <form onSubmit={handleTypedCommand} className="mb-3 flex gap-1.5">
+        <input
+          type="text"
+          value={typedCommand}
+          onChange={(e) => setTypedCommand(e.target.value)}
+          placeholder="Or type command (e.g. Verify Wallet A and send 0.25 SOL)"
+          className="min-w-0 flex-1 rounded-xl border border-white/10 bg-[#0A0A1A] px-3 py-1.5 text-[11px] text-white placeholder:text-zinc-500 focus:border-[#00D1FF] focus:outline-none"
+        />
+        <button
+          type="submit"
+          disabled={!typedCommand.trim() || analyzing}
+          className="shrink-0 rounded-xl border border-[#00D1FF]/40 bg-[#00D1FF]/15 px-3 py-1.5 text-[11px] font-semibold text-cyan-200 transition hover:bg-[#00D1FF]/25 disabled:opacity-40"
+        >
+          Run
+        </button>
+      </form>
+
             {/* Demo Targets quick-fill bar */}
       <div className="mb-3 space-y-1.5">
         <span className="block text-[10px] font-semibold uppercase tracking-widest text-zinc-500">
@@ -249,7 +324,7 @@ export function TargetInspectorCard({
               key={demo.label}
               type="button"
               title={demo.hint}
-              onClick={() => onTargetChange(demo.wallet, demo.url)}
+              onClick={() => selectTarget(demo.wallet, demo.url)}
               className="flex w-full items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-white/[0.03] px-3 py-2 text-left transition hover:border-white/20 hover:bg-white/[0.06] active:scale-[0.98]"
             >
               <div className="min-w-0">
@@ -277,7 +352,7 @@ export function TargetInspectorCard({
             type="text"
             placeholder="Base58 Solana address..."
             value={targetWallet}
-            onChange={(e) => onTargetChange(e.target.value, projectUrl)}
+            onChange={(e) => selectTarget(e.target.value, projectUrl)}
             className="w-full rounded-xl border border-white/10 bg-[#0A0A1A] px-3 py-2 font-mono text-xs text-white focus:border-[#00D1FF] focus:outline-none"
           />
         </div>
@@ -290,7 +365,7 @@ export function TargetInspectorCard({
             type="url"
             placeholder="https://..."
             value={projectUrl}
-            onChange={(e) => onTargetChange(targetWallet, e.target.value)}
+            onChange={(e) => selectTarget(targetWallet, e.target.value)}
             className="w-full rounded-xl border border-white/10 bg-[#0A0A1A] px-3 py-2 text-xs text-white focus:border-[#00D1FF] focus:outline-none"
           />
         </div>

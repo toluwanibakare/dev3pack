@@ -4,8 +4,8 @@ import { FirecrawlAnalysis } from "./firecrawl";
 export type CompositeTrustReport = {
   wallet: string;
   projectUrl: string;
-  grade: "A" | "B" | "C" | "D" | "F";
-  gradeNumeric: number; // 5=A, 4=B, 3=C, 2=D, 1=F
+  grade: "A" | "B" | "C" | "D" | "F" | "Unknown";
+  gradeNumeric: number; // 5=A, 4=B, 3=C, 2=D, 1=F, 0=Unknown
   score: number; // 0 to 100
   redFlags: string[];
   washLoopMetrics: WashLoopMetrics;
@@ -22,6 +22,25 @@ export function computeTrustGrade(
   washLoop: WashLoopMetrics,
   firecrawl: FirecrawlAnalysis
 ): CompositeTrustReport {
+  // Brand-new or zero-history wallets must NEVER pass as safe
+  if (washLoop.txCount === 0) {
+    return {
+      wallet,
+      projectUrl,
+      grade: "Unknown",
+      gradeNumeric: 0,
+      score: 0,
+      redFlags: [
+        "No on-chain transaction history found — brand-new or unseeded wallet cannot be verified as safe.",
+        ...firecrawl.suspiciousSignals,
+      ],
+      washLoopMetrics: washLoop,
+      citations: firecrawl.citations,
+      summary:
+        "Trust Grade Unknown (0/100). No on-chain transaction history found. Smart contract policy will block transfers until history is established.",
+    };
+  }
+
   let score = 100;
   const redFlags: string[] = [];
 

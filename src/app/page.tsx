@@ -34,8 +34,8 @@ const STATS: {
   mono?: boolean;
 }[] = [
   { label: "Program ID", value: "GQqU...RNjc", mono: true },
-  { label: "On-chain PDAs", value: 3 },
-  { label: "Instructions", value: 6 },
+  { label: "On-chain PDAs", value: "3 PDAs" },
+  { label: "Instructions", value: "6 IXs" },
   { label: "Trust grades", value: "A–F" },
   { label: "Asset", value: "Native SOL" },
   { label: "Cluster", value: "Devnet" },

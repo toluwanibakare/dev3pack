@@ -41,23 +41,27 @@ export async function analyzeWashLoop(
     const walletAgeDays = Math.max(1, Math.round((nowSec - oldestTimestamp) / 86400));
     const txCount = signatures.length;
 
-    // Sample the latest 20 transactions to parse counterparties
-    const sampleSigs = signatures.slice(0, 20).map((s) => s.signature);
-    const parsedTxs = await connection.getParsedTransactions(sampleSigs, {
-      maxSupportedTransactionVersion: 0,
-    });
-
+    // Sample up to 10 recent transactions to parse counterparties without tripping RPC batch limits
+    const sampleSigs = signatures.slice(0, 10).map((s) => s.signature);
     const counterpartyCounts = new Map<string, number>();
     let totalTransfers = 0;
 
-    for (const tx of parsedTxs) {
-      if (!tx || !tx.meta) continue;
+    try {
+      const parsedTxs = await connection.getParsedTransactions(sampleSigs, {
+        maxSupportedTransactionVersion: 0,
+      });
 
-      const counterparties = extractCounterparties(tx, pubkey.toBase58());
-      for (const cp of counterparties) {
-        counterpartyCounts.set(cp, (counterpartyCounts.get(cp) || 0) + 1);
-        totalTransfers++;
+      for (const tx of parsedTxs) {
+        if (!tx || !tx.meta) continue;
+
+        const counterparties = extractCounterparties(tx, pubkey.toBase58());
+        for (const cp of counterparties) {
+          counterpartyCounts.set(cp, (counterpartyCounts.get(cp) || 0) + 1);
+          totalTransfers++;
+        }
       }
+    } catch (rpcErr) {
+      console.warn("[WashLoopScorer] getParsedTransactions rate-limited, keeping signature counts:", rpcErr);
     }
 
     const uniqueCounterparties = counterpartyCounts.size;

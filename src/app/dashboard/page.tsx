@@ -7,7 +7,7 @@ import { WelcomeHero } from "@/components/dashboard/WelcomeHero";
 import { OverviewStats } from "@/components/dashboard/OverviewStats";
 import { ProfileRail } from "@/components/dashboard/ProfileRail";
 import { fetchPolicyVault } from "@/lib/program";
-import type { PolicyVaultData, ReceiptLogItem } from "@/lib/types";
+import type { AnalysisResult, PolicyVaultData, ReceiptLogItem } from "@/lib/types";
 
 export default function SolVoxDashboard() {
   const { connection } = useConnection();
@@ -15,6 +15,7 @@ export default function SolVoxDashboard() {
 
   const [vault, setVault] = useState<PolicyVaultData | null>(null);
   const [receipts, setReceipts] = useState<ReceiptLogItem[]>([]);
+  const [lastAnalysis, setLastAnalysis] = useState<AnalysisResult | null>(null);
 
   const loadVault = useCallback(async () => {
     if (!publicKey) {
@@ -34,6 +35,12 @@ export default function SolVoxDashboard() {
   }, [loadVault]);
 
   useEffect(() => {
+    try {
+      const saved = localStorage.getItem("solvox_last_analysis");
+      if (saved) setLastAnalysis(JSON.parse(saved));
+    } catch {
+      // Ignore invalid localStorage payload
+    }
     fetch("/api/receipts")
       .then((r) => (r.ok ? r.json() : { receipts: [] }))
       .then((d) => {
@@ -54,7 +61,7 @@ export default function SolVoxDashboard() {
             <WelcomeHero name="friend" />
 
             <section id="overview" data-tour="overview-stats">
-              <OverviewStats vault={vault} receipts={receipts} analysis={null} />
+              <OverviewStats vault={vault} receipts={receipts} analysis={lastAnalysis} />
             </section>
           </div>
 

@@ -50,15 +50,22 @@ export async function POST(req: Request) {
     // Compute composite grade and score
     const report = computeTrustGrade(walletStr, projectUrl, washLoopMetrics, firecrawlAnalysis);
 
-    // Attest trust grade on Solana Devnet
-    const attestation = await attestTrustGradeOnChain(walletStr, report.gradeNumeric, {
-      wallet: walletStr,
-      projectUrl,
-      grade: report.grade,
-      score: report.score,
-      redFlags: report.redFlags,
-      washLoopMetrics: report.washLoopMetrics,
-    });
+    // Attest trust grade on Solana Devnet (skip for Unknown 0-tx wallets so TrustEntry stays uninitialized & blocked)
+    const attestation =
+      report.gradeNumeric === 0
+        ? {
+            attestTxSignature: null,
+            reportHash: null,
+            isSimulated: false,
+          }
+        : await attestTrustGradeOnChain(walletStr, report.gradeNumeric, {
+            wallet: walletStr,
+            projectUrl,
+            grade: report.grade,
+            score: report.score,
+            redFlags: report.redFlags,
+            washLoopMetrics: report.washLoopMetrics,
+          });
 
     // Save to Supabase audit database
     const supabasePayload: VerificationReport = {
