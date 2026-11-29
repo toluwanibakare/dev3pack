@@ -45,6 +45,7 @@ export async function analyzeWashLoop(
     const sampleSigs = signatures.slice(0, 10).map((s) => s.signature);
     const counterpartyCounts = new Map<string, number>();
     let totalTransfers = 0;
+    let parsedOk = false;
 
     try {
       const parsedTxs = await connection.getParsedTransactions(sampleSigs, {
@@ -53,6 +54,7 @@ export async function analyzeWashLoop(
 
       for (const tx of parsedTxs) {
         if (!tx || !tx.meta) continue;
+        parsedOk = true;
 
         const counterparties = extractCounterparties(tx, pubkey.toBase58());
         for (const cp of counterparties) {
@@ -79,9 +81,13 @@ export async function analyzeWashLoop(
         ? Number((maxCounterpartyInteractions / totalTransfers).toFixed(2))
         : 0;
 
-    // Detect circular wash loop when a high percentage of transfers are concentrated in 1 or 2 accounts
+    // Detect circular wash loop only when counterparty parsing actually succeeded
     const washLoopDetected =
-      txCount >= 5 && (reciprocalRatio >= 0.65 || (uniqueCounterparties <= 2 && txCount >= 8));
+      parsedOk &&
+      totalTransfers > 0 &&
+      uniqueCounterparties >= 1 &&
+      txCount >= 5 &&
+      (reciprocalRatio >= 0.65 || (uniqueCounterparties <= 2 && txCount >= 8));
 
     return {
       walletAgeDays,

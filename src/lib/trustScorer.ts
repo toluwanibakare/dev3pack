@@ -55,14 +55,14 @@ export function computeTrustGrade(
     redFlags.push(`Elevated reciprocal transfer concentration (${(washLoop.reciprocalRatio * 100).toFixed(0)}%)`);
   }
 
-  if (washLoop.txCount >= 5 && washLoop.uniqueCounterparties <= 2) {
+  if (washLoop.txCount >= 5 && washLoop.uniqueCounterparties > 0 && washLoop.uniqueCounterparties <= 2) {
     score -= 20;
     redFlags.push("Abnormally low counterparty diversity for transaction volume");
   }
 
-  if (washLoop.walletAgeDays < 2 && washLoop.txCount > 10) {
+  if (washLoop.walletAgeDays < 2 && washLoop.txCount > 25 && washLoop.uniqueCounterparties > 0 && washLoop.uniqueCounterparties <= 2) {
     score -= 15;
-    redFlags.push(`Very new wallet (${washLoop.walletAgeDays} day) with high immediate activity`);
+    redFlags.push(`Very new wallet (${washLoop.walletAgeDays} day) with high concentrated activity`);
   }
 
   // --- Firecrawl Web Intelligence Scoring (40% weight) ---
